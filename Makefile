@@ -1,41 +1,52 @@
 # Generic Linux Makefile for building GO programs for multiple platforms
-# @(#) $Id: Makefile,v 1.11 2026/11/04 12:00:00 ralph Exp $
-# Loc: $Header: /home/cvs/src/go/Makefile,v 1.11 2026/11/04 12:00:00 ralph Exp $
+# @(#) $Id: Makefile,v 1.4 2026/12/01 12:27:47 ralph Exp $
+# Loc: $Header: /home/cvs/src/go/verinc/Makefile,v 1.4 2026/12/01 12:27:47 ralph Exp $
 #
 # Parallelism: every platform target is independent -- each writes its own
 # file under $(OUTPUT_DIR), and $(OUTPUT_DIR) is an order-only prerequisite
 # created once before any build starts. So `make -j` is safe and scales
 # near-linearly: `make -j$(nproc)` builds all 8 platforms in roughly the
-# time of the slowest single one. Do NOT use -j with release targets:
-# settag and pushtag must run sequentially in that order.
+# time of the slowest single one. `release` invokes test, settag, and pushtag
+# sequentially via sub-makes so `-j` cannot race them.
 #
-# DCO / Signed-off-by: `make commit` and `make signoff` add the
+# DCO / Signed-off-by: `make commit`, `make bump`, and `make signoff` add the
 # Signed-off-by trailer required by the Developer Certificate of Origin.
 # `settag` refuses to tag a HEAD commit that has no Signed-off-by line.
 
-# Program name is derived from the directory name (tree.go in dir tree/ -> tree).
-PROGRAM = $(shell basename $(CURDIR))
+### Workflow for GitHub releases: Next time (when v2.2.5 is already released and you want 2.2.6):
+# 1. `make bump` to increment the version in $(PROGRAM).go and commit
+# 2. `make settag` to tag the commit with v<version>
+
+## make bump      # runs verinc -v (2.2.5 -> 2.2.6) + commits with Signed-off-by
+## make release   # runs tests, tags v2.2.6, pushes master + v2.2.6
+
+# Program name defaults to directory name (can be overridden via PROGRAM=...).
+PROGRAM ?= $(shell basename $(CURDIR))
 
 COMMIT_ID = $(shell git rev-parse --short HEAD 2> /dev/null)
-VERSION   = $(shell git describe --tags --abbrev=0 2> /dev/null | sed 's/v//g')
+VERSION   = $(shell git describe --tags --abbrev=0 2> /dev/null | sed 's/^v//')
 
 # Release helpers. `verinc -get <prog>.go` prints the version embedded in the
-# program source (e.g. "2.2.1"). settag tags HEAD with `v<version>`; pushtag
-# pushes that single tag so a tag-triggered CI build can start.
+# program source (e.g. "2.2.5"), falling back to awk on _VERSIONSNUMBER_ when
+# building on a fresh CI runner where verinc is not installed yet.
+# settag tags HEAD with `v<version>`; pushtag pushes HEAD and that tag so a
+# tag-triggered CI build can start.
 VERINC      ?= verinc
-SRC_VERSION  = $(shell $(VERINC) -get $(PROGRAM).go 2> /dev/null)
+SRC_VERSION  = $(shell $(VERINC) -get $(PROGRAM).go 2> /dev/null || awk -F'"' '/_VERSIONSNUMBER_/ {print $$2; exit}' $(PROGRAM).go)
 TAG          = v$(SRC_VERSION)
 GIT_REMOTE  ?= origin
 
-# DCO / Signed-off-by. Used by `make commit` and `make signoff` and checked
-# by `settag`. Both must be set, otherwise the release targets abort early.
+# DCO / Signed-off-by. Used by `make commit`, `make bump`, and `make signoff`
+# and checked by `settag`. Both must be set, otherwise release targets abort.
 GIT_NAME     = $(shell git config user.name)
 GIT_EMAIL    = $(shell git config user.email)
 
-# Host OS, used to decide whether external strip is safe. GNU strip can
-# only safely strip binaries for the host format; cross-compiled PE / Mach-O
-# binaries must be left alone (Go's -s -w already strips the symbol table).
-HOST_OS = $(shell uname -s | tr 'A-Z' 'a-z' | sed -e 's/darwin.*/darwin/' -e 's/linux.*/linux/' -e 's/cygwin.*/windows/' -e 's/mingw.*/windows/')
+# Host OS & Arch, used for `make install` and deciding whether external strip
+# is safe. GNU strip can only safely strip binaries for the host format;
+# cross-compiled PE / Mach-O binaries must be left alone (Go's -s -w already
+# strips the symbol table).
+HOST_OS   = $(shell $(GO) env GOOS)
+HOST_ARCH = $(shell $(GO) env GOARCH)
 
 # Tip: Each command is run on its own line so you can't CD unless you
 # connect commands together using operators. See examples:
@@ -57,10 +68,14 @@ HOST_OS = $(shell uname -s | tr 'A-Z' 'a-z' | sed -e 's/darwin.*/darwin/' -e 's/
 #      "self-documenting Makefile" convention (works with awk on every OS).
 
 # Compiler settings
-GO     = go
-UPX    = upx --best --force --overlay=strip
-STRIP  = strip --strip-all
-LDFLAGS = -s -w -buildid=
+# Note: USE_UPX defaults to 0 for public GitHub releases because UPX breaks
+# macOS Apple Silicon Mach-O code signatures and triggers Windows Defender
+# false positives. Enable on Linux via `make USE_UPX=1 all`.
+GO      ?= go
+UPX      = upx --best --force --overlay=strip
+USE_UPX ?= 0
+STRIP    = strip --strip-all
+LDFLAGS  = -s -w -buildid=
 
 # Cross-compilation environment, exported to every recipe line.
 export CGO_ENABLED = 0
@@ -74,15 +89,15 @@ export GOARM
 PLATFORMS  = linux/amd64 linux/386 darwin/amd64 darwin/arm64 windows/amd64 windows/386 linux/arm64 linux/arm
 OUTPUT_DIR = build
 
-.PHONY: help all clean tidy distclean install fmt vet test pdf \
-        settag pushtag release commit signoff $(PLATFORMS)
+.PHONY: help all clean tidy distclean install sha256sum checksums fmt vet test pdf \
+        bump settag pushtag release commit signoff $(PLATFORMS)
 
 # Default target: show help. Use `make all` for a full cross-build.
 help: ## Show this help screen
-	@echo '$(PROGRAM) - build helpers @(#) $$Id:$$'
-	@echo "Commit:  $(COMMIT_ID)"
-	@echo "Version: $(VERSION)"
-	@echo "Source version: $(SRC_VERSION) ($(PROGRAM).go)"
+	@echo '$(PROGRAM) - build helpers @(#) $$Id: Makefile,v 1.4 2026/12/01 12:27:47 ralph Exp $$'
+	@echo "Commit:         $(COMMIT_ID)"
+	@echo "Latest Git tag: $(VERSION)"
+	@echo "Source version: $(SRC_VERSION) ($(PROGRAM).go -> $(TAG))"
 	@echo ""
 	@awk 'BEGIN {FS = ":.*##"} \
 		/^##@/ {printf "\n\033[1m%s\033[0m\n", substr($$0, 5); next} \
@@ -94,44 +109,73 @@ help: ## Show this help screen
 
 all: $(PLATFORMS) ## Build all platforms into $(OUTPUT_DIR)/ (parallel-safe, use -j)
 	@echo "Commit:  $(COMMIT_ID)"
-	@echo "Version: $(VERSION)"
+	@echo "Version: $(SRC_VERSION)"
 	@echo "[Info] Build completed."
 
 # Build one platform. `|`-prerequisite makes OUTPUT_DIR order-only: it is
 # created first, but its timestamp is ignored, so parallel runs cannot race.
+# Uses `.` instead of `$(PROGRAM).go` so multi-file packages compile cleanly.
 $(PLATFORMS): | $(OUTPUT_DIR)
 	@set -e; \
 	os=$(word 1, $(subst /, ,$@)); arch=$(word 2, $(subst /, ,$@)); \
 	output_name=$(OUTPUT_DIR)/$(PROGRAM)-$$os-$$arch; \
 	if [ "$$os" = "windows" ]; then output_name=$$output_name.exe; fi; \
 	echo "Building for $$os/$$arch..."; \
-	GOOS=$$os GOARCH=$$arch $(GO) build -o $$output_name -ldflags "$(LDFLAGS)" $(PROGRAM).go; \
-	if [ "$$os" = "$(HOST_OS)" ]; then \
-	  echo "Stripping binary..."; \
+	GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -o $$output_name -ldflags "$(LDFLAGS)" .; \
+	if [ "$$os" = "$(HOST_OS)" ] && [ "$$arch" = "$(HOST_ARCH)" ]; then \
+	  echo "Stripping native binary..."; \
 	  $(STRIP) $$output_name || echo "[!!] Skipping strip (failed)"; \
 	else \
 	  echo "[Info] Skipping strip (cross-compiled; -ldflags already strips)"; \
 	fi; \
-	echo "Compressing binary with UPX (optional)..."; \
-	$(UPX) $$output_name || echo "[!!] Skipping UPX compression (not available/failed)"; \
+	if [ "$(USE_UPX)" = "1" ] && [ "$$os" = "linux" ]; then \
+	  echo "Compressing Linux binary with UPX..."; \
+	  $(UPX) $$output_name || echo "[!!] Skipping UPX compression (not available/failed)"; \
+	fi; \
 	echo "Built: $$output_name"
 
 $(OUTPUT_DIR):
 	@mkdir -p $(OUTPUT_DIR)
 
-install: all ## Install the native linux/amd64 build to $(HOME)/bin
+sha256sum: all ## Build all binaries and generate $(OUTPUT_DIR)/SHA256SUMS
+	@set -e; \
+	cd $(OUTPUT_DIR); \
+	sha256sum $(PROGRAM)-* > SHA256SUMS; \
+	echo "[Info] Generated $(OUTPUT_DIR)/SHA256SUMS:"; \
+	cat SHA256SUMS
+
+checksums: sha256sum ## Alias for sha256sum
+
+install: $(HOST_OS)/$(HOST_ARCH) ## Install the native host build to $(HOME)/bin
 	@mkdir -p $(HOME)/bin
-	cp $(OUTPUT_DIR)/$(PROGRAM)-linux-amd64 $(HOME)/bin/$(PROGRAM)
+	cp $(OUTPUT_DIR)/$(PROGRAM)-$(HOST_OS)-$(HOST_ARCH) $(HOME)/bin/$(PROGRAM)
 	@echo "[Info] Installed $(HOME)/bin/$(PROGRAM)"
 
 ##@ Release
+
+# ENH: Increment version in $(PROGRAM).go via verinc (e.g. 2.2.5 -> 2.2.6)
+# and commit all staged/modified changes with DCO Signed-off-by trailer so
+# `make settag` or `make release` can tag the bumped commit immediately.
+bump: ## Increment version in $(PROGRAM).go via verinc and commit with DCO
+	@set -e; \
+	if ! command -v $(VERINC) >/dev/null 2>&1; then \
+	  echo "[!!] $(VERINC) not found in PATH"; exit 1; \
+	fi; \
+	if [ -z "$(GIT_NAME)" ] || [ -z "$(GIT_EMAIL)" ]; then \
+	  echo "[!!] git config user.name or user.email is missing"; exit 1; \
+	fi; \
+	$(VERINC) -v $(PROGRAM).go; \
+	new_ver=$$($(VERINC) -g $(PROGRAM).go); \
+	git add -A; \
+	git commit -s -m "Bump version to v$$new_ver"; \
+	echo "[Info] Bumped and committed v$$new_ver with Signed-off-by: $(GIT_NAME) <$(GIT_EMAIL)>"
 
 # ENH: Commit with DCO sign-off. This is the recommended way to commit
 # before a release, because 'settag' will verify the trailer is present.
 commit: ## Commit all changes with Signed-off-by (MSG="..." required)
 	@set -e; \
 	if [ -z "$(MSG)" ]; then \
-	  echo "[!!] MSG is required: make commit MSG=\"bump version to 2.2.3\""; \
+	  echo "[!!] MSG is required: make commit MSG=\"bump version to $(SRC_VERSION)\""; \
 	  exit 1; \
 	fi; \
 	if [ -z "$(GIT_NAME)" ] || [ -z "$(GIT_EMAIL)" ]; then \
@@ -164,15 +208,17 @@ signoff: ## Add Signed-off-by to the last commit (HEAD only)
 
 # ENH: settag is idempotent: if v<version> already exists at HEAD it skips;
 # if it exists at a different commit it aborts so you bump the version first.
-# This makes `make release` re-runnable after a failed push. Also enforces
-# the DCO trailer, so a tag can never point at an unsigned commit.
+# Also aborts if the working tree is dirty (so uncommitted version bumps are
+# never accidentally left out of the tagged commit) and enforces DCO sign-off.
 settag: ## Create annotated tag v<src version> (skips if already at HEAD)
 	@set -e; \
-	if ! command -v $(VERINC) >/dev/null 2>&1; then \
-	  echo "[!!] $(VERINC) not found in PATH"; exit 1; \
-	fi; \
 	if [ -z "$(SRC_VERSION)" ]; then \
-	  echo "[!!] Could not read version from $(PROGRAM).go via '$(VERINC) -get'"; \
+	  echo "[!!] Could not read version from $(PROGRAM).go"; \
+	  exit 1; \
+	fi; \
+	if ! git diff --quiet || ! git diff --cached --quiet; then \
+	  echo "[!!] Error: working tree is dirty -- commit changes first:"; \
+	  echo "     make commit MSG=\"Release v$(SRC_VERSION)\"  (or 'make bump')"; \
 	  exit 1; \
 	fi; \
 	if ! git log -1 --format=%B | grep -q '^Signed-off-by:'; then \
@@ -188,26 +234,22 @@ settag: ## Create annotated tag v<src version> (skips if already at HEAD)
 	    echo "[Info] Tag $$tag already exists at HEAD -- skipping"; \
 	  else \
 	    echo "[!!] Tag $$tag exists at $$existing, but HEAD is $$head"; \
-	    echo "     Bump the version in $(PROGRAM).go and commit before releasing."; \
+	    echo "     Run 'make bump' (or bump $(PROGRAM).go & commit) before releasing."; \
 	    exit 1; \
 	  fi; \
 	else \
-	  if ! git diff --quiet || ! git diff --cached --quiet; then \
-	    echo "[!!] Warning: working tree is dirty -- $$tag will point at HEAD"; \
-	    echo "     Commit your version bump first if this is unintentional."; \
-	  fi; \
 	  echo "[Info] Tagging $$tag (source version $(SRC_VERSION))..."; \
 	  git tag -a "$$tag" -m "Release $$tag"; \
 	  echo "[Info] Created tag $$tag"; \
 	fi
 
-# pushtag is idempotent: if the tag is already on the remote it skips, so
-# re-running after a network failure is harmless. Warns if the remote is
-# HTTPS (the usual cause of an interactive "Username for" prompt).
-pushtag: ## Push $(TAG) to $(GIT_REMOTE) (skips if already there)
+# pushtag is idempotent: pushes HEAD to the remote branch first so branch and
+# tag stay in sync, then pushes the tag (skipping if already on the remote).
+# Warns if the remote is HTTPS (usual cause of interactive password prompts).
+pushtag: ## Push branch HEAD and $(TAG) to $(GIT_REMOTE) (skips if already there)
 	@set -e; \
 	if [ -z "$(SRC_VERSION)" ]; then \
-	  echo "[!!] Could not read version from $(PROGRAM).go via '$(VERINC) -get'"; \
+	  echo "[!!] Could not read version from $(PROGRAM).go"; \
 	  exit 1; \
 	fi; \
 	tag="$(TAG)"; \
@@ -223,6 +265,8 @@ pushtag: ## Push $(TAG) to $(GIT_REMOTE) (skips if already there)
 	    echo "       helper or switch to SSH:"; \
 	    echo "       git remote set-url $(GIT_REMOTE) git@github.com:USER/REPO.git" ;; \
 	esac; \
+	echo "[Info] Pushing branch HEAD to $(GIT_REMOTE)..."; \
+	git push $(GIT_REMOTE) HEAD; \
 	if git ls-remote --exit-code --tags $(GIT_REMOTE) "refs/tags/$$tag" >/dev/null 2>&1; then \
 	  echo "[Info] Tag $$tag already on $(GIT_REMOTE) -- nothing to push"; \
 	  exit 0; \
@@ -231,7 +275,10 @@ pushtag: ## Push $(TAG) to $(GIT_REMOTE) (skips if already there)
 	git push $(GIT_REMOTE) "$$tag"; \
 	echo "[Info] Pushed $$tag -- tag-triggered CI build should start"
 
-release: settag pushtag ## Tag and push (re-runnable if the push half failed)
+release: ## Run tests, tag HEAD, and push sequentially (safe even with -j)
+	$(MAKE) test
+	$(MAKE) settag
+	$(MAKE) pushtag
 	@echo "[Info] Release $(TAG) published."
 
 ##@ Housekeeping
@@ -247,9 +294,9 @@ tidy: ## Run go mod tidy, go fmt and go vet
 	$(GO) fmt ./...
 	$(GO) vet ./...
 
-distclean: clean ## clean + remove generated module files
-	@echo "[!!] Removing generated module files..."
-	rm -f go.sum
+distclean: clean ## clean + remove untracked backup/coverage artifacts
+	@echo "[!!] Removing temporary artifacts..."
+	rm -f *.bak coverage.out
 
 ##@ Quality
 
@@ -265,5 +312,3 @@ test: ## Run go test
 pdf: $(PROGRAM).md ## Generate PDF from $(PROGRAM).md
 	@echo "[Info] Generating PDF documentation..."
 	markdown2pdf -r $(PROGRAM).md || echo "[!!] markdown2pdf not available"
-
-	

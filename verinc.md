@@ -130,7 +130,7 @@ echo "Version is $VER"
 ## Internal Note on Release handling
 
 Typical workflow with DCO
- 1. bump the version inside verinc.go (editor or 'verinc -set verinc.go 2.2.3')
+ 1. bump the version inside verinc.go (editor or 'verinc -v verinc.go')
  2. commit with DCO trailer (make commit signs off for you)
 
         make commit MSG="bump verinc to 2.2.3"

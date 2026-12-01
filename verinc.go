@@ -56,7 +56,7 @@
 // Compatibility: tested build targets are win32/win64 (amd64), linux
 // 386/amd64 and macOS (amd64/arm64). Uses only the Go standard library.
 //
-// $Id: verinc.go,v 1.13 2026/11/08 23:32:14 ralph Exp $
+// $Id: verinc.go,v 1.17 2026/12/01 12:17:38 ralph Exp $
 
 package main
 
@@ -76,7 +76,7 @@ import (
 // Global version of verinc (increment this manually when you release a new build).
 // Example: 1.0.5 -> 1.0.2
 const (
-	szVerincVersion = "2.2.4" // _VERSION
+	szVerincVersion = "2.2.5" // _VERSION
 )
 
 // Exit codes (documented in --help):
@@ -120,6 +120,8 @@ var (
 	reVersionPattern = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 )
 
+// --------------------------------------------------------------------------
+// fn:fnMainUsage ------------------------------------------------------------
 func fnMainUsage() {
 	szExeName := filepath.Base(os.Args[0])
 	fmt.Fprintf(flag.CommandLine.Output(), "verinc - Increment or get version strings in source files\n")
@@ -163,6 +165,8 @@ func fnMainUsage() {
 	fmt.Fprintf(flag.CommandLine.Output(), "  VER=$(%s -g main.pas)  # Useful in Makefiles/Bash scripts\n", szExeName)
 } // end:fnMainUsage
 
+// --------------------------------------------------------------------------
+// fn:fnParseArgs ------------------------------------------------------------
 func fnParseArgs() (*tConfig, error) {
 	stCfg := &tConfig{}
 
@@ -176,7 +180,7 @@ func fnParseArgs() (*tConfig, error) {
 		case "-?", "-h", "--help", "-help", "-H", "--usage", "-usage", "-U", "help", "usage":
 			stCfg.bShowHelp = true
 			return stCfg, nil
-		}
+		}  // end:switch
 	} // end:for
 
 	// Create a custom FlagSet to allow our own usage and aliases.
@@ -232,6 +236,8 @@ func fnParseArgs() (*tConfig, error) {
 	return stCfg, nil
 } // end:fnParseArgs
 
+// --------------------------------------------------------------------------
+// fn:fnInfo -----------------------------------------------------------------
 func fnInfo(bVerbose bool, szMsg string, aArgs ...interface{}) {
 	if !bVerbose {
 		return
@@ -239,6 +245,8 @@ func fnInfo(bVerbose bool, szMsg string, aArgs ...interface{}) {
 	fmt.Fprintf(os.Stdout, "ℹ️ [!] "+szMsg+"\n", aArgs...)
 } // end:fnInfo
 
+// --------------------------------------------------------------------------
+// fn:fnError ----------------------------------------------------------------
 func fnError(szMsg string, aArgs ...interface{}) {
 	fmt.Fprintf(os.Stderr, "❌ [!] "+szMsg+"\n", aArgs...)
 } // end:fnError
@@ -248,6 +256,8 @@ func fnError(szMsg string, aArgs ...interface{}) {
 // With bNoWrap=true the patch is incremented without wrapping
 // (1.7.9 -> 1.7.10). --minor/--major are unaffected by bNoWrap and always
 // reset patch to 1.
+// --------------------------------------------------------------------------
+// fn:fnBumpVersion ----------------------------------------------------------
 func fnBumpVersion(szVersion string, bMinor bool, bMajor bool, bNoWrap bool) (string, error) {
 	aszParts := strings.Split(szVersion, ".")
 	if len(aszParts) != 3 {
@@ -289,9 +299,11 @@ func fnBumpVersion(szVersion string, bMinor bool, bMajor bool, bNoWrap bool) (st
 	return szNew, nil
 } // end:fnBumpVersion
 
+// --------------------------------------------------------------------------
 // fnIsVersionLine reports whether the line should be considered for
 // version matching. The token set is intentionally identical for --get
 // and the increment path so both operate on the same lines.
+// fn:fnIsVersionLine --------------------------------------------------------
 func fnIsVersionLine(szLine string) bool {
 	return strings.Contains(szLine, "_VERSION") ||
 		strings.Contains(szLine, "ProductVersion") ||
@@ -299,9 +311,11 @@ func fnIsVersionLine(szLine string) bool {
 		strings.Contains(szLine, "\"Version\"")
 } // end:fnIsVersionLine
 
+// --------------------------------------------------------------------------
 // fnProcessLine replaces the first MAJOR.MINOR.PATCH on a matching line.
 // The line is expected to still carry its original terminator so that
 // CRLF vs LF is preserved when it is written back.
+// fn:fnProcessLine ----------------------------------------------------------
 func fnProcessLine(szFile string, szLine string, stCfg *tConfig, pbChanged *bool) (string, error) {
 
 	if !fnIsVersionLine(szLine) {
@@ -326,11 +340,13 @@ func fnProcessLine(szFile string, szLine string, stCfg *tConfig, pbChanged *bool
 		fmt.Fprintf(os.Stdout,
 			"ℹ️ [!] verinc: %s: %s -> %s\n",
 			szFile, szOldVersion, szNewVersion)
-	}
+	}  // end:if
 
 	return szNewLine, nil
 } // end:fnProcessLine
 
+// --------------------------------------------------------------------------
+// fn:fnGetVersion -----------------------------------------------------------
 func fnGetVersion(szFile string) (string, error) {
 	fIn, err := os.Open(szFile)
 	if err != nil {
@@ -358,8 +374,10 @@ func fnGetVersion(szFile string) (string, error) {
 	return "", errors.New("no version pattern found")
 } // end:fnGetVersion
 
+// --------------------------------------------------------------------------
 // fnProcessFile reads, modifies and atomically replaces szPath. On any
 // error the original file remains untouched.
+// fn:fnProcessFile ----------------------------------------------------------
 func fnProcessFile(szPath string, stCfg *tConfig) (bool, int, error) {
 	fnInfo(stCfg.bVerbose, "Processing file: %s", szPath)
 
@@ -397,7 +415,7 @@ func fnProcessFile(szPath string, stCfg *tConfig) (bool, int, error) {
 				bAnyChanged = true
 			}
 			aszLines = append(aszLines, szNewLine)
-		}
+		}  // end:if
 		if rerr == io.EOF {
 			break
 		}
@@ -419,10 +437,12 @@ func fnProcessFile(szPath string, stCfg *tConfig) (bool, int, error) {
 	return true, iExitOK, nil
 } // end:fnProcessFile
 
+// --------------------------------------------------------------------------
 // fnWriteFileAtomically writes aszLines (which include their original
 // line terminators) to a temporary file in the same directory and then
 // renames it over szPath. This preserves the original file on error and
 // keeps its permission bits.
+// fn:fnWriteFileAtomically --------------------------------------------------
 func fnWriteFileAtomically(szPath string, aszLines []string) error {
 	dir := filepath.Dir(szPath)
 
@@ -444,7 +464,7 @@ func fnWriteFileAtomically(szPath string, aszLines []string) error {
 		if chErr := tmp.Chmod(fi.Mode().Perm()); chErr != nil {
 			return chErr
 		}
-	}
+	}  // end:if
 
 	stWriter := bufio.NewWriter(tmp)
 	for _, szLine := range aszLines {
@@ -462,6 +482,7 @@ func fnWriteFileAtomically(szPath string, aszLines []string) error {
 		return err
 	}
 
+
 	// On Windows this uses MoveFileEx(MOVEFILE_REPLACE_EXISTING) under
 	// the hood; on POSIX it is rename(2). Both are atomic within a
 	// filesystem. Cross-device renames fail with EXDEV - since the temp
@@ -475,13 +496,17 @@ func fnWriteFileAtomically(szPath string, aszLines []string) error {
 	return nil
 } // end:fnWriteFileAtomically
 
+// --------------------------------------------------------------------------
+// MAIN ENTRY POINT
+// --------------------------------------------------------------------------
+// fn:main -------------------------------------------------------------------
 func main() {
 	flag.CommandLine.Usage = fnMainUsage
 
 	stCfg, err := fnParseArgs()
 	if err != nil {
 		if errors.Is(err, errNoFiles) {
-			fnError("No files specified.")
+			fnError("No files specified. -?/-h for help!")
 			os.Exit(iExitNoFiles)
 		}
 		fnError("Invalid command line arguments: %v", err)
@@ -494,7 +519,7 @@ func main() {
 	}
 
 	if stCfg.bShowVersion {
-		fmt.Fprintf(os.Stdout, "verinc version %s\n@(#) $Id: verinc.go,v 1.13 2026/11/08 23:32:14 ralph Exp $\n", szVerincVersion)
+		fmt.Fprintf(os.Stdout, "verinc version %s\n@(#) $Id: verinc.go,v 1.17 2026/12/01 12:17:38 ralph Exp $\n", szVerincVersion)
 		os.Exit(iExitOK)
 	}
 
@@ -545,3 +570,4 @@ func main() {
 
 	os.Exit(iLastExitCode)
 } // end:main
+// --------------------------------------------------------------------------
