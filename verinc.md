@@ -5,7 +5,7 @@
 `verinc` is a robust, lightweight command-line utility written in Go (v1.25++) designed to automate the management of version strings within source code. It targets specific lines containing version tokens and applies custom incrementation rules, making it ideal for build pipelines and release management.
 
 >[!NOTE]
-> We use this tool in-house for various projects e.g. for cfg2html or getrpm (both available on github too).
+> We use this tool in-house for various projects e.g. for cfg2html, lofr or getrpm (all available on github too).
 
 ---
 
@@ -146,7 +146,7 @@ or in one shot, after step 2:
 
 If you forget step 2 and try make settag directly:
 
->[!WARNING]
+>[!CAUTION]
 
         [!!] HEAD commit has no Signed-off-by -- DCO not satisfied
             Run 'make signoff' or use 'make commit MSG="..."' first.
